@@ -88,6 +88,8 @@ async function ensureChrome() {
     throw new Error("Chrome not found. Set CHROME_PATH to the Chrome executable.");
   }
 
+  removeStaleSingletonFiles(profileDir);
+
   const args = [
     `--remote-debugging-port=${port}`,
     `--user-data-dir=${profileDir}`,
@@ -111,6 +113,18 @@ async function ensureChrome() {
     await delay(250);
   }
   throw new Error("Chrome DevTools did not start");
+}
+
+function removeStaleSingletonFiles(profilePath) {
+  for (const name of ["SingletonLock", "SingletonSocket", "SingletonCookie"]) {
+    try {
+      const target = path.join(profilePath, name);
+      fs.lstatSync(target);
+      fs.rmSync(target, { force: true });
+    } catch {
+      // Best effort only. Chrome can still report a clearer startup failure.
+    }
+  }
 }
 
 function findChromePath() {
@@ -213,11 +227,25 @@ async function evaluatePage(client) {
       meta('meta[name="pubdate"]') ||
       meta('meta[name="date"]')
     );
+    const answerMatch = location.pathname.match(/\\/answer\\/(\\d+)/);
+    const zhihuAnswer = answerMatch
+      ? document.querySelector('.ContentItem.AnswerItem[name="' + answerMatch[1] + '"]')
+      : null;
+    const zhihuContent = zhihuAnswer?.querySelector('.RichContent-inner, .RichText, [itemprop="text"]') || null;
     const selectors = [
       "#js_content",
       "#readme .markdown-body",
       "article.markdown-body",
       ".markdown-body",
+      ".QuestionHeader-title",
+      ".QuestionRichText",
+      ".QuestionAnswer-content",
+      ".AnswerItem .RichContent-inner",
+      ".AnswerItem .RichText",
+      ".Post-RichText",
+      ".ContentItem",
+      ".RichContent-inner",
+      ".RichText",
       "article",
       "main",
       "[role='main']",
@@ -228,12 +256,16 @@ async function evaluatePage(client) {
       ".article-content",
       ".body-content"
     ];
-    const blocks = selectors
+    const blocks = [zhihuContent]
+      .filter(Boolean)
+      .map((element) => clean(element.innerText || ""))
+      .filter((text) => text.length > 40)
+      .concat(selectors
       .map((selector) => document.querySelector(selector))
       .filter(Boolean)
       .map((element) => clean(element.innerText || ""))
       .filter((text) => text.length > 40)
-      .sort((a, b) => b.length - a.length);
+      .sort((a, b) => b.length - a.length));
     const tweetText = Array.from(document.querySelectorAll('[data-testid="tweetText"]'))
       .map((element) => clean(element.innerText || ""))
       .filter(Boolean)
@@ -241,7 +273,8 @@ async function evaluatePage(client) {
     const bodyText = clean(document.body?.innerText || "");
     const text = clean(tweetText || blocks[0] || bodyText).slice(0, 450000);
     const html = String(document.documentElement?.outerHTML || "").slice(0, 1500000);
-    const images = Array.from(document.images || [])
+    const imageRoot = zhihuContent || document;
+    const images = Array.from(imageRoot.images || imageRoot.querySelectorAll?.("img") || [])
       .map((image) => ({
         url: image.currentSrc || image.src || image.getAttribute("data-src") || image.getAttribute("data-original") || "",
         alt: clean(image.alt || image.getAttribute("aria-label") || "图片"),
@@ -354,6 +387,10 @@ class CdpClient {
 
   connect() {
     return new Promise((resolve, reject) => {
+      if (!globalThis.WebSocket) {
+        reject(new Error("WebSocket is not available in this Node.js runtime"));
+        return;
+      }
       this.ws = new WebSocket(this.wsUrl);
       this.ws.onopen = () => resolve();
       this.ws.onerror = () => reject(new Error("WebSocket connection failed"));

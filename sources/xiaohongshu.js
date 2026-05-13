@@ -14,11 +14,16 @@ export const xiaohongshuSource = {
   match({ host }) {
     return host.includes("xiaohongshu.com") || host.includes("xhslink.com");
   },
-  buildTitle({ sharedTitle, lastPart }) {
-    if (sharedTitle) return sharedTitle;
-    return lastPart ? `小红书笔记 ${shorten(lastPart, 18)}` : "小红书收藏";
+  buildTitle({ sharedTitle, metadataTitle }) {
+    if (metadataTitle) return cleanXhsTitle(metadataTitle);
+    if (sharedTitle) return cleanXhsTitle(sharedTitle);
+    return "小红书收藏";
   },
   async crawl() {
     return { status: "not_implemented", source: "xhs" };
   },
 };
+
+function cleanXhsTitle(title = "") {
+  return title.replace(/\s*[-_]\s*小红书\s*$/i, "").trim();
+}
